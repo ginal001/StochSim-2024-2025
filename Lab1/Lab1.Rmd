@@ -1,208 +1,622 @@
 ---
 title: "Laboratory 1"
+subtitle: "Basics of generating random variables"
 author: "Piotr Ginalski"
-subtitle: Basics of generating random variables
 output:
-  pdf_document: default
+  pdf_document:
+    toc: true
+    number_sections: true
 ---
 
-Firstly, let's generate uniform random variables.
-```{r generating uniform random variables}
-n <- 12
+```{r setup, include = FALSE}
+# Global chunk options: show the code, keep plots a reasonable size.
+knitr::opts_chunk$set(echo = TRUE, fig.align = "center",
+                      fig.width = 6, fig.height = 4)
+```
 
+\newpage
+
+# Overview
+
+This laboratory covers four classical topics in stochastic simulation:
+
+1. **Approximate normal variables via the Central Limit Theorem (CLT)** —
+   building $\mathcal{N}(0,1)$ samples from nothing but uniform random numbers,
+   and checking the result with a histogram, the empirical CDF and the
+   Kolmogorov–Smirnov test.
+2. **The Pólya urn** (Exercise 1.7 from the course notes) — a sequence of
+   *dependent* Bernoulli trials whose running average converges almost surely
+   to a **random** limit with a Beta distribution.
+3. **The arcsine law** (Exercise 1.8) — the fraction of time a random walk
+   spends above zero is, surprisingly, *not* concentrated around $1/2$, but
+   follows the $\mathrm{Beta}(1/2, 1/2)$ distribution.
+4. **Discrete distributions from an exponential race** — sampling a discrete
+   variable with prescribed probabilities by taking the index of the smallest
+   of several independent exponential random variables.
+
+Throughout, we fix the random seed so that every number in this report is
+reproducible.
+
+```{r seed}
 set.seed(10)
-x <- runif(n)
+```
+
+\newpage
+
+# Approximate normal distribution via the CLT
+
+## Theory
+
+Let $U_1, \dots, U_n$ be i.i.d. $\mathcal{U}(0,1)$. Each $U_i$ has
+
+$$
+\mathbb{E}\,U_i = \frac{1}{2}, \qquad \operatorname{Var} U_i = \frac{1}{12}.
+$$
+
+By the **Central Limit Theorem**, the standardised sum
+
+$$
+Z_n = \frac{\sum_{i=1}^{n} U_i - n/2}{\sqrt{n/12}}
+\;\xrightarrow{\;d\;}\; \mathcal{N}(0,1) \qquad (n \to \infty).
+$$
+
+The choice $n = 12$ is a classical trick: then $\sqrt{n/12} = 1$, so the
+formula collapses to the very cheap
+
+$$
+Z = U_1 + \dots + U_{12} - 6 .
+$$
+
+**Limitations.** This is only an *approximation*:
+
+* $Z$ is bounded, $Z \in [-6, 6]$, whereas a true normal variable has
+  unbounded support. Tail probabilities such as $\mathbb{P}(|Z| > 5)$ are
+  therefore wrong (they are far too small).
+* The density of $Z$ is a piecewise polynomial (the Irwin–Hall density), not
+  the Gaussian one. The discrepancy is small in the centre but visible with
+  large enough samples.
+
+For serious work one uses exact methods (Box–Muller, inversion via
+`qnorm`, ziggurat, …); R's `rnorm` uses inversion by default.
+
+## A single realisation, step by step
+
+First we draw $n = 12$ independent uniforms on $[0,1]$.
+
+```{r uniforms}
+n <- 12          # number of uniforms summed together
+x <- runif(n)    # 12 i.i.d. U(0,1) random numbers
 x
 ```
-We can easily approximate normal distribution by CLT.
-```{r generowanie normalnego}
-normal_variable <- (sum(x) - n/2) / (sqrt(n/12))
+
+Now we standardise their sum: subtract the mean $n/2$ and divide by the
+standard deviation $\sqrt{n/12}$ (which equals 1 for $n = 12$).
+
+```{r one-normal}
+normal_variable <- (sum(x) - n / 2) / sqrt(n / 12)
 normal_variable
 ```
-And we have a function which returns realization of normal distribution.
-```{r function for normal random variable}
-normal <- function(){
-  n <- 12
-  x <- runif(n)
-  normal_variable <- (sum(x) - n/2) / (sqrt(n/12))
-  return(normal_variable)
+
+## Wrapping it in a function
+
+To generate many such values we wrap the procedure in a function.
+The argument `k` (number of uniforms per normal value) defaults to 12, but can be
+changed to see how the approximation improves with larger `k`.
+
+```{r normal-function}
+# Returns ONE approximately N(0,1) random variable
+# built as a standardised sum of k uniforms (CLT).
+rnorm_clt_one <- function(k = 12) {
+  u <- runif(k)
+  (sum(u) - k / 2) / sqrt(k / 12)
 }
-normal()
+
+rnorm_clt_one()
 ```
-Generating $m$ realizations.
-```{r using function}
+
+## Generating a sample of size $m$
+
+`replicate(m, expr)` evaluates `expr` independently `m` times and collects the
+results into a vector. This is cleaner (and faster) than growing a vector
+inside a `for` loop with `c(...)`.
+
+```{r normal-sample}
 m <- 200
-normal_vector <- vector()
-for (i in 1:m){
-  normal_vector <- c(normal_vector, normal())
-}
+normal_vector <- replicate(m, rnorm_clt_one())
+
+summary(normal_vector)   # mean should be close to 0
+sd(normal_vector)        # standard deviation should be close to 1
 ```
-We plot the result.
-```{r plotting}
-{
-hist(normal_vector, prob = TRUE)
+
+## Visual check: histogram vs. density
+
+`hist(..., prob = TRUE)` rescales bar heights so that the total area equals 1,
+i.e. the histogram becomes an *estimator of the density*. Only then is it
+meaningful to overlay the theoretical density `dnorm`.
+`rug()` adds a small tick on the $x$-axis for every observation.
+
+```{r normal-hist}
+hist(normal_vector, prob = TRUE, col = "gray90",
+     main = "CLT-based sample vs. N(0,1) density", xlab = "value")
 rug(normal_vector)
-curve(dnorm, from = -3, to = 3, add = TRUE)
-}
-```
-Plotting the empirical cumulative distribution function.
-```{r empirical distribution}
-ecdf(normal_vector)
-{
-plot(ecdf(normal_vector))
-curve(pnorm, from = -3, to = 3, add = TRUE)
-}
-ks.test(normal_vector, pnorm)
-```
-Proceeding to another task and defining the Polya urn scheme
-```{r generating bernoullis}
-bern <- function(alfa, beta){
-  x <- runif(1)
-  return(as.integer(x < alfa / (alfa + beta)))
-}
-
-experiment <- function(alfa, beta, n){
-X <- vector()
-for (i in 1:n){
-  Xn <- bern(alfa + sum(X), beta + length(X) - sum(X))
-  X <- c(X, Xn)
-}
-
-S <- cumsum(X)
-return(S)
-}
-```
-Performing the Polya experiment.
-```{r repeating experiment}
-alfa <- 1
-beta <- 1
-n <- 2000
-data_for_plot <- data.frame(x = 1:n)
-
-for(i in 1:20){
-  results <- experiment(alfa, beta, n)
-  name <- paste0("experiment", i)
-  data_for_plot[name] <- results / (1:n)
-}
-
-# Creating plot
-matplot(data_for_plot$x, data_for_plot[, -1], type = "l", lty = 1,
-        xlab = "Index", ylab = "Result/Index", main = "Results of experiments")
+curve(dnorm(x), from = -4, to = 4, add = TRUE, col = "blue", lwd = 2)
 ```
 
-```{r generating beta}
-generate_betas <- function(alfa, beta, n, m){
- betas <- vector()
+## Empirical CDF vs. theoretical CDF
 
-  for(i in 1:m){
-    results <- experiment(alfa, beta, n)
-    betas <- c(betas, results[n]/n)
+The **empirical cumulative distribution function** of a sample
+$X_1, \dots, X_m$ is
+
+$$
+\hat F_m(x) = \frac{1}{m} \sum_{i=1}^{m} \mathbf{1}(X_i \le x),
+$$
+
+i.e. the fraction of observations not exceeding $x$. It is a step function
+with jumps of height $1/m$ at each data point. By the **Glivenko–Cantelli
+theorem**, $\sup_x |\hat F_m(x) - F(x)| \to 0$ almost surely, where $F$ is the
+true CDF.
+
+```{r normal-ecdf}
+plot(ecdf(normal_vector),
+     main = "Empirical CDF vs. N(0,1) CDF", xlab = "x", ylab = "F(x)")
+curve(pnorm(x), from = -4, to = 4, add = TRUE, col = "blue", lwd = 2)
+```
+
+## Formal check: the Kolmogorov–Smirnov test
+
+The **Kolmogorov–Smirnov (KS) statistic** is exactly the largest vertical gap
+between the two curves in the plot above:
+
+$$
+D_m = \sup_{x \in \mathbb{R}} \bigl|\hat F_m(x) - F(x)\bigr| .
+$$
+
+Under the null hypothesis $H_0$: "the sample comes from $F$" (with $F$
+continuous), $\sqrt{m}\, D_m$ converges in distribution to the Kolmogorov
+distribution, which does **not** depend on $F$. This gives a p-value.
+
+**How to read the output:**
+
+* a *small* p-value (e.g. $< 0.05$) is evidence **against** $H_0$;
+* a *large* p-value means the data are *consistent* with $H_0$ — it does
+  **not** prove that $H_0$ is true;
+* if $H_0$ is true (and $F$ is continuous), the p-value is itself
+  $\mathcal{U}(0,1)$-distributed.
+
+```{r normal-ks}
+ks.test(normal_vector, "pnorm")
+```
+
+With only $m = 200$ observations the test cannot detect the (small) difference
+between the CLT approximation and the real normal distribution.
+
+\newpage
+
+# The Pólya urn (Exercise 1.7)
+
+## Theory
+
+**The urn model.** An urn initially contains $\alpha$ white and $\beta$ black
+balls. In each step we draw one ball uniformly at random, note its colour, and
+put it back **together with one extra ball of the same colour**. Let
+
+$$
+X_k = \begin{cases} 1 & \text{if the $k$-th ball drawn is white}, \\
+                    0 & \text{otherwise}, \end{cases}
+\qquad S_n = X_1 + \dots + X_n .
+$$
+
+After $n$ draws the urn contains $\alpha + S_n$ white balls and
+$\beta + n - S_n$ black ones, so
+
+$$
+\mathbb{P}(X_{n+1} = 1 \mid X_1, \dots, X_n) = \frac{\alpha + S_n}{\alpha + \beta + n}.
+$$
+
+(The model makes sense for any real $\alpha, \beta > 0$, not only integers.)
+This is a "rich get richer" mechanism: the more white balls we have drawn,
+the more likely we are to draw white again.
+
+**Martingale and almost sure convergence.** The proportion of white balls
+
+$$
+M_n = \frac{\alpha + S_n}{\alpha + \beta + n}
+$$
+
+is a martingale with respect to $\mathcal{F}_n = \sigma(X_1, \dots, X_n)$:
+
+$$
+\mathbb{E}[M_{n+1} \mid \mathcal{F}_n]
+= M_n \cdot \frac{\alpha + S_n + 1}{\alpha + \beta + n + 1}
++ (1 - M_n) \cdot \frac{\alpha + S_n}{\alpha + \beta + n + 1}
+= \frac{(\alpha + S_n)(\alpha + \beta + n + 1)}{(\alpha + \beta + n)(\alpha + \beta + n + 1)}
+= M_n .
+$$
+
+Since $0 \le M_n \le 1$, it is a bounded martingale, so by **Doob's martingale
+convergence theorem** $M_n \to X$ almost surely for some random variable $X$.
+Because $S_n / n - M_n \to 0$, also
+
+$$
+\frac{S_n}{n} \xrightarrow{\text{a.s.}} X .
+$$
+
+**The limit is random and Beta-distributed.** Unlike the Strong Law of Large
+Numbers, where $S_n/n$ converges to a *constant*, here every trajectory
+converges to its *own* limit. One can show (e.g. via de Finetti's theorem —
+the $X_k$ are exchangeable) that
+
+$$
+X \sim \mathrm{Beta}(\alpha, \beta).
+$$
+
+In particular, for $\alpha = \beta = 1$ the limit is **uniform** on $[0, 1]$.
+
+## Simulating one urn trajectory
+
+Instead of storing all previous draws and recomputing `sum(X)` each step
+(which costs $O(n^2)$ in total), we just keep track of the **current number of
+white and black balls**. Each step is then $O(1)$.
+
+```{r polya-function}
+# Simulates n draws from a Pólya urn that starts with `alpha` white
+# and `beta` black balls.
+# Returns the vector S = (S_1, ..., S_n) of cumulative numbers of white draws.
+polya_urn <- function(alpha, beta, n) {
+  white <- alpha               # current (possibly non-integer) number of white balls
+  black <- beta                # current number of black balls
+  X <- integer(n)              # pre-allocate the vector of draws X_1, ..., X_n
+
+  for (k in seq_len(n)) {
+    p_white <- white / (white + black)  # probability of drawing white now
+    X[k] <- as.integer(runif(1) < p_white)   # Bernoulli(p_white) draw
+
+    # Reinforcement: add one ball of the colour that was drawn
+    if (X[k] == 1) white <- white + 1 else black <- black + 1
   }
- return(betas)
+
+  cumsum(X)                    # S_k = X_1 + ... + X_k
 }
-
-my_betas <- generate_betas(1, 1, 200, 200)
-ks.test(my_betas, "pbeta", shape1 = 1, shape2 = 1)
-
-my_betas <- generate_betas(3, 2, 200, 200)
-ks.test(my_betas, "pbeta", shape1 = 3, shape2 = 2)
-
-my_betas <- generate_betas(11, 1, 200, 200)
-ks.test(my_betas, "pbeta", shape1 = 11, shape2 = 1)
-
-my_betas <- generate_betas(0.5, 0.5, 200, 200)
-ks.test(my_betas, "pbeta", shape1 = 0.5, shape2 = 0.5)
-
-my_betas <- generate_betas(5, 31, 200, 200)
-ks.test(my_betas, "pbeta", shape1 = 5, shape2 = 31)
-```
-Proceeding to the next task. Clearing the environment.
-```{r clearing env}
-rm(list = ls())
-```
-Performing exercise 1.8 from the script.
-We consider the arcsine law and define the random variable T_n – the proportion of time we were positive during the games.
-The function random_walk takes an argument 'distribution' which specifies the distribution to sample X_i from.
-```{r definition Sn and Tn}
-random_walk <- function(distribution, n, ...){
-Sn <- cumsum(distribution(n, ...))
-Sn <- c(0, Sn)
-Tn <- cumsum(as.integer(Sn > 0)) / (1:(n+1))
-
-return(list(Sn = Sn, Tn = Tn))
-}
-
-
-two_pointed <- function(n, alfa, beta){
-  x <- runif(n)
-  return(as.integer(x < alfa / (alfa + beta))*2 - 1)
-}
-
-normal_walk <- random_walk(rnorm, 500, mean = 0, sd = 1)
-unif_walk <- random_walk(runif, 500, min = -1, max = 1)
-bern_walk <- random_walk(two_pointed, 500, alfa = 1, beta = 1)
-
-plot(normal_walk$Sn, type = "l", ylab = "Trajectory") + abline(h = 0) 
-plot(unif_walk$Sn, type = "l", ylab = "Trajectory") + abline(h = 0)
-plot(bern_walk$Sn, type = "l", ylab = "Trajectory") + abline(h = 0)
-
-
-generate_Tn <- function(distribution, n, m, ...){
-result <- vector()
-for (i in (1:m)){
-  walk <- random_walk(distribution, n, ...)
-  result <- c(result, walk$Tn[length(walk$Tn)])
-}
-return(result)
-}
-
-realization_Tn <- generate_Tn(rnorm, 500, 50, mean = 0, sd = 1)
-ks.test(realization_Tn, "pbeta", shape1 = 1/2, shape2 = 1/2)
 ```
 
-Proceeding to the next task. Clearing the environment.
-```{r clearing env 2}
-rm(list = ls())
+A Bernoulli($p$) variable is generated by the simplest *inversion* rule:
+if $U \sim \mathcal{U}(0,1)$, then $\mathbf{1}(U < p) \sim \mathrm{Bernoulli}(p)$,
+because $\mathbb{P}(U < p) = p$.
+
+## Trajectories of $S_n / n$
+
+We run 20 independent urns with $\alpha = \beta = 1$ and plot $S_n/n$ against
+$n$. `matplot` draws every column of a matrix as a separate line.
+
+```{r polya-trajectories, fig.height = 4.5}
+alpha <- 1
+beta  <- 1
+n     <- 2000
+n_runs <- 20
+
+# Each column = one trajectory S_n / n, n = 1..2000
+trajectories <- replicate(n_runs, polya_urn(alpha, beta, n) / seq_len(n))
+
+matplot(seq_len(n), trajectories, type = "l", lty = 1,
+        xlab = "n (number of draws)", ylab = expression(S[n] / n),
+        main = "Pólya urn, alpha = beta = 1: 20 trajectories of S_n / n")
 ```
 
-Creating discrete variables with fixed probabilities.
-```{r}
-argmin <- vector()
+**Observation.** Each trajectory quickly "settles down" (almost sure
+convergence), but the levels at which they settle are spread over the whole
+interval $[0,1]$ — the limit is a random variable, not a constant.
 
-for (i in 1:10000){
-W = rexp(3, rate = c(1, 2, 5))
-argmin <- c(argmin, which.min(W))
+## The distribution of the limit
+
+To study the distribution of the limit $X$ we repeat the experiment $m$ times
+and keep only the final value $S_n / n$ for a "large" $n$. We then compare the
+sample with $\mathrm{Beta}(\alpha, \beta)$ using the KS test.
+
+```{r polya-limit-function}
+# Draws m approximate realisations of the limit X = lim S_n / n
+# (each one taken at a finite n).
+polya_limits <- function(alpha, beta, n, m) {
+  replicate(m, polya_urn(alpha, beta, n)[n] / n)
 }
+```
 
-table(argmin) / length(argmin)
+We try several parameter pairs. For each pair we show a histogram with the
+Beta density overlaid, and the KS test result.
 
-# Function for generating discrete variables
-generate_discretes <- function(n, freq){
-  argmin <- vector()
-  for (i in 1:n){
-    W = rexp(length(freq), rate = freq)
-    argmin <- c(argmin, which.min(W))
-  }
-  return(argmin)
+```{r polya-beta-check, fig.height = 6, fig.width = 7}
+param_grid <- list(c(1, 1), c(3, 2), c(11, 1), c(0.5, 0.5), c(5, 31))
+n <- 2000  # length of each urn run ("large" n)
+m <- 500   # number of independent runs per parameter pair
+
+old_par <- par(mfrow = c(2, 3))   # 2 x 3 grid of plots
+ks_results <- data.frame()
+
+for (p in param_grid) {
+  a <- p[1]
+  b <- p[2]
+  limits <- polya_limits(a, b, n, m)
+
+  hist(limits, prob = TRUE, breaks = 20, col = "gray90", xlim = c(0, 1),
+       main = sprintf("Beta(%g, %g)", a, b), xlab = expression(S[n] / n))
+  curve(dbeta(x, a, b), add = TRUE, col = "blue", lwd = 2)
+
+  test <- suppressWarnings(ks.test(limits, "pbeta", shape1 = a, shape2 = b))
+  ks_results <- rbind(ks_results,
+                      data.frame(alpha = a, beta = b,
+                                 D = unname(test$statistic),
+                                 p_value = test$p.value))
 }
+par(old_par)
 
-n <- 1000
-vector1 <- c(1,2,3)
-vector2 <- c(1, 1, 10, 2, 3)
-vector3 <- c(8, 12)
-
-discrete_realization <- generate_discretes(n, vector1)
-table(discrete_realization) / n
-
-discrete_realization <- generate_discretes(n, vector2)
-table(discrete_realization) / n
-
-discrete_realization <- generate_discretes(n, vector3)
-table(discrete_realization) / n
-
-```
-And finally, let's clear environment.
-```{r clearing env 3}
-rm(list = ls())
+knitr::kable(ks_results, digits = 4,
+             caption = "KS test: final S_n / n vs. Beta(alpha, beta)")
 ```
 
+*Remark.* $S_n/n$ only takes values in $\{0, 1/n, \dots, 1\}$, so the sample
+contains ties; `ks.test` warns about this (we silence the warning).
+
+*Remarks.*
+
+* **Why $n$ must be large.** We only observe $S_n/n$ for a *finite* $n$, which
+  is an approximation of the limit $X$. With a short run (e.g. $n = 200$)
+  and extreme parameters such as $\mathrm{Beta}(11, 1)$, many runs end with
+  $S_n = n$ exactly. This makes a large atom at $1$, and the KS test then
+  rejects. With $n = 2000$ the approximation is good enough.
+* **Small p-values happen by chance.** Under $H_0$ the p-value is
+  $\mathcal{U}(0,1)$. When we run five tests, one p-value of about $0.01$ is
+  not alarming: for $\alpha = \beta = 1$, $S_n$ is *exactly* uniform on
+  $\{0, \dots, n\}$, so any rejection there is pure chance. Re-running with
+  a different seed gives a different p-value.
+
+\newpage
+
+# The arcsine law (Exercise 1.8)
+
+## Theory
+
+Let $X_1, X_2, \dots$ be i.i.d. with $\mathbb{E}X_i = 0$ and
+$0 < \operatorname{Var} X_i < \infty$, and let $S_0 = 0$,
+$S_k = X_1 + \dots + X_k$. Interpret $X_k$ as the gain of a player in the
+$k$-th game of a **fair** game and $S_k$ as their total fortune after $k$ games.
+Define
+
+$$
+T_n = \frac{1}{n} \sum_{k=1}^{n} \mathbf{1}(S_k > 0),
+$$
+
+the **fraction of time the player is "in the lead"** (has positive fortune).
+
+Intuition says that in a fair game each player should be ahead roughly half
+of the time, i.e. $T_n \approx 1/2$. This is **wrong**. The
+**arcsine law** (Lévy; Erdős–Kac; Sparre Andersen) states that
+
+$$
+T_n \xrightarrow{\;d\;} \mathrm{Beta}\!\left(\tfrac12, \tfrac12\right),
+\qquad
+\mathbb{P}(T \le t) = \frac{2}{\pi} \arcsin\sqrt{t}, \quad t \in [0,1],
+$$
+
+with density $\dfrac{1}{\pi\sqrt{t(1-t)}}$ — which is **U-shaped**: values
+close to 0 or 1 are the most likely, while $1/2$ is the *least* likely value.
+In words: in a long fair game, it is typical that one player is ahead almost
+all the time. The name comes from the CDF above.
+
+The result is universal — it holds for any step distribution with mean zero
+and finite variance (it follows from Donsker's invariance principle, as
+the analogous statement for Brownian motion).
+
+## Simulating a random walk
+
+The function below takes **any** R sampling function as `step_sampler`
+(e.g. `rnorm`, `runif`) and passes all additional arguments `...` to it.
+This lets us use the same code for different step distributions.
+
+```{r random-walk}
+# Simulates a random walk with n steps.
+#   step_sampler : function(n, ...) returning n i.i.d. steps X_1..X_n
+#   ...          : extra parameters passed to step_sampler (e.g. mean, sd)
+# Returns a list with
+#   S  : the trajectory (S_0 = 0, S_1, ..., S_n), length n + 1
+#   Tn : the fraction of times k = 1..n with S_k > 0
+random_walk <- function(step_sampler, n, ...) {
+  steps <- step_sampler(n, ...)
+  S <- c(0, cumsum(steps))          # prepend the starting point S_0 = 0
+  Tn <- mean(S[-1] > 0)             # mean of indicator 1(S_k > 0), k = 1..n
+  list(S = S, Tn = Tn)
+}
+```
+
+We also need a **symmetric ±1 step** (the simple random walk / coin-tossing
+game). It is generated by the same inversion trick as before: draw a
+Bernoulli$(p)$ variable $B \in \{0,1\}$ and map it to $2B - 1 \in \{-1, +1\}$.
+
+```{r pm-one}
+# n i.i.d. steps equal to +1 with probability p, -1 with probability 1 - p.
+# For a fair game (mean zero) use p = 1/2.
+rplusminus <- function(n, p = 0.5) {
+  2 * as.integer(runif(n) < p) - 1
+}
+```
+
+## Example trajectories
+
+We plot one walk with $n = 500$ steps for three different step distributions,
+all with mean zero:
+
+* $\mathcal{N}(0, 1)$ steps,
+* $\mathcal{U}(-1, 1)$ steps,
+* symmetric $\pm 1$ steps.
+
+Periods above the horizontal line $y = 0$ count towards $T_n$.
+
+```{r walk-plots, fig.height = 7}
+n <- 500
+walks <- list(
+  "Normal N(0,1) steps"  = random_walk(rnorm, n, mean = 0, sd = 1),
+  "Uniform U(-1,1) steps" = random_walk(runif, n, min = -1, max = 1),
+  "Symmetric +/-1 steps" = random_walk(rplusminus, n, p = 0.5)
+)
+
+old_par <- par(mfrow = c(3, 1), mar = c(4, 4, 2, 1))
+for (name in names(walks)) {
+  w <- walks[[name]]
+  plot(0:n, w$S, type = "l", xlab = "k", ylab = expression(S[k]),
+       main = sprintf("%s   (T_n = %.3f)", name, w$Tn))
+  abline(h = 0, col = "red", lty = 2)
+}
+par(old_par)
+```
+
+## The distribution of $T_n$
+
+We now repeat the whole walk $m$ times and record $T_n$ each time.
+
+```{r tn-sampler}
+# Draws m independent realisations of T_n.
+sample_Tn <- function(step_sampler, n, m, ...) {
+  replicate(m, random_walk(step_sampler, n, ...)$Tn)
+}
+```
+
+```{r tn-distribution, fig.height = 3.5, fig.width = 8}
+m <- 2000
+n <- 500
+Tn_sample <- sample_Tn(rnorm, n, m)
+
+old_par <- par(mfrow = c(1, 2))
+
+# Histogram vs. Beta(1/2, 1/2) density (note the U shape)
+hist(Tn_sample, prob = TRUE, breaks = 25, col = "gray90",
+     main = "T_n vs. Beta(1/2,1/2) density", xlab = expression(T[n]))
+curve(dbeta(x, 0.5, 0.5), add = TRUE, col = "blue", lwd = 2)
+
+# Empirical CDF vs. arcsine CDF  (2/pi) * asin(sqrt(t))
+plot(ecdf(Tn_sample), main = "ECDF vs. arcsine CDF",
+     xlab = "t", ylab = "F(t)")
+curve(2 / pi * asin(sqrt(x)), add = TRUE, col = "blue", lwd = 2)
+
+par(old_par)
+```
+
+```{r tn-ks}
+# T_n takes values in {0, 1/n, ..., 1}, so ties are unavoidable;
+# we silence the corresponding warning of ks.test.
+suppressWarnings(ks.test(Tn_sample, "pbeta", shape1 = 0.5, shape2 = 0.5))
+```
+
+**Conclusion.** The histogram is clearly U-shaped and matches the arcsine
+density; most walks spend either very little or very much of their time above
+zero, and $T_n \approx 1/2$ is in fact the *least* likely outcome.
+
+\newpage
+
+# Discrete distributions from an exponential race
+
+## Theory
+
+Let $W_1, \dots, W_k$ be independent with $W_i \sim \mathrm{Exp}(\lambda_i)$,
+and let $I = \arg\min_i W_i$ be the index of the smallest one ("the winner of
+the race"). Then
+
+$$
+\mathbb{P}(I = i) = \frac{\lambda_i}{\lambda_1 + \dots + \lambda_k}.
+$$
+
+*Proof.* Conditioning on $W_i = t$ and using
+$\mathbb{P}(W_j > t) = e^{-\lambda_j t}$,
+
+$$
+\mathbb{P}(I = i)
+= \int_0^\infty \lambda_i e^{-\lambda_i t} \prod_{j \ne i} e^{-\lambda_j t}\, dt
+= \lambda_i \int_0^\infty e^{-\Lambda t}\, dt
+= \frac{\lambda_i}{\Lambda},
+\qquad \Lambda = \sum_{j} \lambda_j. \qquad\blacksquare
+$$
+
+(Moreover $\min_i W_i \sim \mathrm{Exp}(\Lambda)$ and it is independent of
+$I$ — this is the basis of the Gillespie algorithm for simulating Markov jump
+processes.)
+
+Consequently, to sample a discrete random variable on $\{1, \dots, k\}$ with
+probabilities proportional to given **positive weights**
+$w_1, \dots, w_k$, it is enough to draw $W_i \sim \mathrm{Exp}(w_i)$ and
+return the index of the minimum. The weights need **not** sum to one.
+
+## A first check with rates $(1, 2, 5)$
+
+Theoretical probabilities: $1/8 = 0.125$, $2/8 = 0.25$, $5/8 = 0.625$.
+
+```{r race-first}
+rates <- c(1, 2, 5)
+
+# One race: draw 3 exponentials with the given rates, return the winner's index.
+# rexp is vectorised over `rate`, so W[i] ~ Exp(rates[i]).
+winners <- replicate(10000, which.min(rexp(length(rates), rate = rates)))
+
+table(winners) / length(winners)   # empirical frequencies
+rates / sum(rates)                 # theoretical probabilities
+```
+
+## A general sampler
+
+```{r race-function}
+# Draws n i.i.d. values from {1, ..., length(weights)} with
+# P(value = i) = weights[i] / sum(weights), using the exponential race.
+rdiscrete_race <- function(n, weights) {
+  stopifnot(all(weights > 0))
+  replicate(n, which.min(rexp(length(weights), rate = weights)))
+}
+```
+
+We test it on three weight vectors and compare empirical frequencies with the
+theoretical probabilities side by side.
+
+```{r race-tests}
+n <- 10000
+weight_vectors <- list(c(1, 2, 3), c(1, 1, 10, 2, 3), c(8, 12))
+
+for (w in weight_vectors) {
+  sample_w <- rdiscrete_race(n, w)
+
+  # factor(..., levels = ...) makes sure categories that never appeared
+  # are still shown (with frequency 0).
+  empirical   <- as.numeric(table(factor(sample_w, levels = seq_along(w)))) / n
+  theoretical <- w / sum(w)
+
+  cat("Weights:", w, "\n")
+  print(round(rbind(empirical, theoretical), 4))
+
+  # Chi-squared goodness-of-fit test: H0 = sample has the given probabilities
+  print(chisq.test(table(factor(sample_w, levels = seq_along(w))),
+                   p = theoretical)$p.value)
+  cat("\n")
+}
+```
+
+For discrete distributions the KS test is not appropriate, so we use
+**Pearson's $\chi^2$ goodness-of-fit test** instead: with $O_i$ the observed
+and $E_i = n p_i$ the expected counts,
+
+$$
+\chi^2 = \sum_{i=1}^{k} \frac{(O_i - E_i)^2}{E_i}
+\;\xrightarrow{\;d\;}\; \chi^2_{k-1} \quad \text{under } H_0 .
+$$
+
+Large p-values confirm that the exponential race produces the intended
+distribution.
+
+\newpage
+
+# Summary
+
+| Topic | Key idea | Type of convergence |
+|---|---|---|
+| CLT normal generator | $\sum_{i=1}^{12} U_i - 6 \approx \mathcal{N}(0,1)$ | in distribution |
+| Pólya urn | $S_n / n \to X \sim \mathrm{Beta}(\alpha, \beta)$, random limit | almost surely (martingale) |
+| Arcsine law | $T_n \to \mathrm{Beta}(1/2, 1/2)$, U-shaped | in distribution |
+| Exponential race | $\mathbb{P}(\arg\min W = i) = \lambda_i / \sum_j \lambda_j$ | exact (no approximation) |
+
+**Tools used for checking samples:** histograms with `prob = TRUE`, empirical
+CDFs (`ecdf`), the Kolmogorov–Smirnov test (`ks.test`, continuous
+distributions) and Pearson's $\chi^2$ test (`chisq.test`, discrete
+distributions).
